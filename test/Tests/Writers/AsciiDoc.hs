@@ -100,6 +100,40 @@ tests = [ testGroup "emphasis"
           , testAsciidoctor "strikeout between words" $
                para ("a" <> strikeout "x" <> "b") =?>
                  "a[line-through]##x##b"
+          , testAsciidoctor "line break at end of strong" $
+               para ("x" <> strong ("a" <> linebreak) <> "y") =?>
+                 "x**a** +\ny"
+          , testAsciidoctor "line break at end of emph" $
+               para ("x" <> space <> emph ("a" <> linebreak) <> "y") =?>
+                 "x _a_ +\ny"
+          , testAsciidoctor "line break at end of strikeout" $
+               para ("x" <> space <> strikeout ("a" <> linebreak) <> "y") =?>
+                 "x [line-through]#a# +\ny"
+          , testAsciidoctor "line break at end of nested marks" $
+               para ("x" <> space <> strong (emph ("a" <> linebreak)) <> "y") =?>
+                 "x *_a_* +\ny"
+          , testAsciidoctor "superscript containing only a line break" $
+               para ("text" <> superscript linebreak <> "more") =?>
+                 "text +\nmore"
+          , testAsciidoctor "line break at end of highlighted text" $
+               para ("x" <> space <> spanWith ("",["mark"],[]) ("a" <> linebreak)
+                      <> space <> "y") =?>
+                 "x #a# +\ny"
+          , testAsciidoctor "line break at end of span with identifier" $
+               para ("x" <> space <> spanWith ("q",[],[]) ("a" <> linebreak)
+                      <> space <> "y") =?>
+                 "x [#q]#a# +\ny"
+          , testAsciidoctor "line break at end of double quotes" $
+               para ("x" <> space <> doubleQuoted ("a" <> linebreak) <> "y") =?>
+                 "x \"`a`\" +\ny"
+          , testAsciidoctor "line break at end of single quotes" $
+               para ("x" <> space <> singleQuoted ("a" <> linebreak)
+                      <> space <> "y") =?>
+                 "x '`a`' +\ny"
+          , testAsciidoctor "line break at end of link text stays inside" $
+               para ("x" <> space <> link "u" "" ("a" <> linebreak)
+                      <> space <> "y") =?>
+                 "x link:u[a +\n] y"
           ]
         , testGroup "blocks"
           [ testAsciidoc "code block without line numbers" $

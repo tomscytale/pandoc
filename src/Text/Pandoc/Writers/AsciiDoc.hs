@@ -112,7 +112,8 @@ type ADW = StateT WriterState
 
 -- | Return asciidoc representation of document.
 pandocToAsciiDoc :: PandocMonad m => WriterOptions -> Pandoc -> ADW m Text
-pandocToAsciiDoc opts (Pandoc meta blocks) = do
+pandocToAsciiDoc opts document = do
+  let Pandoc meta blocks = walk liftLineBreaks document
   let titleblock = not $ null (docTitle meta) && null (docAuthors meta) &&
                          null (docDate meta)
   metadata <- metaToContext opts
@@ -128,6 +129,38 @@ pandocToAsciiDoc opts (Pandoc meta blocks) = do
                $ defField "math" (hasMath st && not (legacy st))
                $ defField "titleblock" titleblock metadata
   return $ renderWithTemplate opts context main
+
+-- | Move line breaks at the start or end of emphasis, strong, spans,
+-- quotes and similar marked text outside the marks. Asciidoctor only
+-- recognizes a hard line break when ' +' ends a line, so the break
+-- can't be followed by a closing mark, and a constrained closing mark
+-- or a closing quote isn't recognized at the start of the next line.
+-- The walk is bottom-up, so breaks move out through nested marks.
+liftLineBreaks :: [Inline] -> [Inline]
+liftLineBreaks = concatMap go
+ where
+  go il = case markedContents il of
+    Just (ils, rebuild, keepWhenEmpty) ->
+      let (before, rest) = span (== LineBreak) ils
+          (afterRev, middleRev) = span (== LineBreak) (reverse rest)
+          middle = reverse middleRev
+      in  if null middle
+             then if keepWhenEmpty
+                     then [il]  -- e.g. keep a span's identifier
+                     else before ++ reverse afterRev
+             else before ++ [rebuild middle] ++ reverse afterRev
+    Nothing -> [il]
+  markedContents il = case il of
+    Emph ils        -> Just (ils, Emph, False)
+    Strong ils      -> Just (ils, Strong, False)
+    Underline ils   -> Just (ils, Underline, False)
+    Strikeout ils   -> Just (ils, Strikeout, False)
+    SmallCaps ils   -> Just (ils, SmallCaps, False)
+    Superscript ils -> Just (ils, Superscript, False)
+    Subscript ils   -> Just (ils, Subscript, False)
+    Span attr ils   -> Just (ils, Span attr, True)
+    Quoted qt ils   -> Just (ils, Quoted qt, True)
+    _               -> Nothing
 
 data EscContext = Normal | InTable
   deriving (Show, Eq)
