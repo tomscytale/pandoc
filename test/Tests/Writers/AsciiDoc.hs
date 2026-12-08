@@ -109,6 +109,12 @@ tests = [ testGroup "emphasis"
           , testAsciidoctor "superscript containing only a line break" $
                para ("text" <> superscript linebreak <> "more") =?>
                  "text +\nmore"
+          , testAsciidoctor "space in superscript" $
+               para ("x" <> superscript ("a" <> space <> "b") <> " y") =?>
+                 "x^a\160b^ y"
+          , testAsciidoctor "space in subscript" $
+               para ("x" <> subscript ("a" <> space <> "b") <> " y") =?>
+                 "x~a\160b~ y"
           ]
         , testGroup "blocks"
           [ testAsciidoc "code block without line numbers" $
