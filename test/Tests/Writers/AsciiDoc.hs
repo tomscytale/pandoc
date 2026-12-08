@@ -94,6 +94,21 @@ tests = [ testGroup "emphasis"
           , testAsciidoctor "strikeout between words" $
                para ("a" <> strikeout "x" <> "b") =?>
                  "a[line-through]##x##b"
+          , testAsciidoctor "line break at end of strong" $
+               para ("x" <> strong ("a" <> linebreak) <> "y") =?>
+                 "x**a** +\ny"
+          , testAsciidoctor "line break at end of emph" $
+               para ("x" <> space <> emph ("a" <> linebreak) <> "y") =?>
+                 "x _a_ +\ny"
+          , testAsciidoctor "line break at end of strikeout" $
+               para ("x" <> space <> strikeout ("a" <> linebreak) <> "y") =?>
+                 "x [line-through]#a# +\ny"
+          , testAsciidoctor "line break at end of nested marks" $
+               para ("x" <> space <> strong (emph ("a" <> linebreak)) <> "y") =?>
+                 "x *_a_* +\ny"
+          , testAsciidoctor "superscript containing only a line break" $
+               para ("text" <> superscript linebreak <> "more") =?>
+                 "text +\nmore"
           ]
         , testGroup "blocks"
           [ testAsciidoc "code block without line numbers" $

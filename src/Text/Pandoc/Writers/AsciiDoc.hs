@@ -112,7 +112,8 @@ type ADW = StateT WriterState
 
 -- | Return asciidoc representation of document.
 pandocToAsciiDoc :: PandocMonad m => WriterOptions -> Pandoc -> ADW m Text
-pandocToAsciiDoc opts (Pandoc meta blocks) = do
+pandocToAsciiDoc opts document = do
+  let Pandoc meta blocks = walk liftLineBreaks document
   let titleblock = not $ null (docTitle meta) && null (docAuthors meta) &&
                          null (docDate meta)
   metadata <- metaToContext opts
@@ -128,6 +129,32 @@ pandocToAsciiDoc opts (Pandoc meta blocks) = do
                $ defField "math" (hasMath st && not (legacy st))
                $ defField "titleblock" titleblock metadata
   return $ renderWithTemplate opts context main
+
+-- | Move line breaks at the start or end of emphasis, strong and
+-- similar marked text outside the marks. Asciidoctor only recognizes a
+-- hard line break when ' +' ends a line, so the break can't be
+-- followed by a closing mark (and an opening mark can't start a line
+-- after a break inside the marks either). The walk is bottom-up, so
+-- breaks move out through nested marks.
+liftLineBreaks :: [Inline] -> [Inline]
+liftLineBreaks = concatMap go
+ where
+  go il = case markedContents il of
+    Just (ils, rebuild) ->
+      let (before, rest) = span (== LineBreak) ils
+          (afterRev, middleRev) = span (== LineBreak) (reverse rest)
+          middle = reverse middleRev
+      in  before ++ [rebuild middle | not (null middle)] ++ reverse afterRev
+    Nothing -> [il]
+  markedContents il = case il of
+    Emph ils        -> Just (ils, Emph)
+    Strong ils      -> Just (ils, Strong)
+    Underline ils   -> Just (ils, Underline)
+    Strikeout ils   -> Just (ils, Strikeout)
+    SmallCaps ils   -> Just (ils, SmallCaps)
+    Superscript ils -> Just (ils, Superscript)
+    Subscript ils   -> Just (ils, Subscript)
+    _               -> Nothing
 
 data EscContext = Normal | InTable
   deriving (Show, Eq)
