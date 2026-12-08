@@ -699,6 +699,15 @@ isAutolink txt src =
 needsLinkPassthrough :: Text -> Bool
 needsLinkPassthrough src = "--" `T.isInfixOf` src
 
+-- | Asciidoctor doesn't recognize superscript or subscript text that
+-- contains a plain space, so use non-breaking spaces there.
+nonBreakingSpaces :: [Inline] -> [Inline]
+nonBreakingSpaces = walk go
+ where
+  go Space = Str "\160"
+  go SoftBreak = Str "\160"
+  go il = il
+
 -- | Convert Pandoc inline element to asciidoc.
 inlineToAsciiDoc :: PandocMonad m => WriterOptions -> Inline -> ADW m (Doc Text)
 inlineToAsciiDoc opts (Emph [Strong xs]) =
@@ -720,10 +729,12 @@ inlineToAsciiDoc opts (Strikeout lst) = do
   contents <- withinMarks '#' '#' $ inlineListToAsciiDoc opts lst
   return $ delimited (literal ("[line-through]" <> marker)) (literal marker) contents
 inlineToAsciiDoc opts (Superscript lst) = do
-  contents <- withinMarks '^' '^' $ inlineListToAsciiDoc opts lst
+  contents <- withinMarks '^' '^' $ inlineListToAsciiDoc opts
+                (nonBreakingSpaces lst)
   return $ delimited "^" "^" contents
 inlineToAsciiDoc opts (Subscript lst) = do
-  contents <- withinMarks '~' '~' $ inlineListToAsciiDoc opts lst
+  contents <- withinMarks '~' '~' $ inlineListToAsciiDoc opts
+                (nonBreakingSpaces lst)
   return $ delimited "~" "~" contents
 inlineToAsciiDoc opts (SmallCaps lst) = do
   marker <- chooseMark "#"

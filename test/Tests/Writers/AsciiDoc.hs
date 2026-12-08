@@ -134,6 +134,12 @@ tests = [ testGroup "emphasis"
                para ("x" <> space <> link "u" "" ("a" <> linebreak)
                       <> space <> "y") =?>
                  "x link:u[a +\n] y"
+          , testAsciidoctor "space in superscript" $
+               para ("x" <> superscript ("a" <> space <> "b") <> " y") =?>
+                 "x^a\160b^ y"
+          , testAsciidoctor "space in subscript" $
+               para ("x" <> subscript ("a" <> space <> "b") <> " y") =?>
+                 "x~a\160b~ y"
           ]
         , testGroup "blocks"
           [ testAsciidoc "code block without line numbers" $
