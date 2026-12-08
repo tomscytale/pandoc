@@ -699,6 +699,26 @@ isAutolink txt src =
 needsLinkPassthrough :: Text -> Bool
 needsLinkPassthrough src = "--" `T.isInfixOf` src
 
+-- | AsciiDoc can't show strong text inside strong text, or emphasis
+-- inside emphasis, any differently from one level, and the runs of
+-- marks ('***', '___') that nesting produces confuse Asciidoctor. So
+-- remove the nested construct, looking through the other kind of mark.
+unnest :: (Inline -> Maybe [Inline]) -> [Inline] -> [Inline]
+unnest match = concatMap go
+ where
+  go il = case match il of
+    Just ils -> unnest match ils
+    Nothing -> case il of
+      Emph ils   -> [Emph (unnest match ils)]
+      Strong ils -> [Strong (unnest match ils)]
+      _          -> [il]
+
+isEmph, isStrong :: Inline -> Maybe [Inline]
+isEmph (Emph ils) = Just ils
+isEmph _ = Nothing
+isStrong (Strong ils) = Just ils
+isStrong _ = Nothing
+
 -- | Asciidoctor doesn't recognize superscript or subscript text that
 -- contains a plain space, so use non-breaking spaces there.
 nonBreakingSpaces :: [Inline] -> [Inline]
@@ -714,7 +734,7 @@ inlineToAsciiDoc opts (Emph [Strong xs]) =
   inlineToAsciiDoc opts (Strong [Emph xs])  -- see #5565
 inlineToAsciiDoc opts (Emph lst) = do
   marker <- chooseMark "_"
-  contents <- withinMarks '_' '_' $ inlineListToAsciiDoc opts lst
+  contents <- withinMarks '_' '_' $ inlineListToAsciiDoc opts (unnest isEmph lst)
   return $ delimited (literal marker) (literal marker) contents
 inlineToAsciiDoc opts (Underline lst) = do
   marker <- chooseMark "#"
@@ -722,7 +742,7 @@ inlineToAsciiDoc opts (Underline lst) = do
   return $ delimited (literal ("[.underline]" <> marker)) (literal marker) contents
 inlineToAsciiDoc opts (Strong lst) = do
   marker <- chooseMark "*"
-  contents <- withinMarks '*' '*' $ inlineListToAsciiDoc opts lst
+  contents <- withinMarks '*' '*' $ inlineListToAsciiDoc opts (unnest isStrong lst)
   return $ delimited (literal marker) (literal marker) contents
 inlineToAsciiDoc opts (Strikeout lst) = do
   marker <- chooseMark "#"
