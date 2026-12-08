@@ -115,6 +115,21 @@ tests = [ testGroup "emphasis"
           , testAsciidoctor "space in subscript" $
                para ("x" <> subscript ("a" <> space <> "b") <> " y") =?>
                  "x~a\160b~ y"
+          , testAsciidoctor "strong inside strong" $
+               para ("x" <> strong (strong "y") <> "z") =?>
+                 "x**y**z"
+          , testAsciidoctor "emph inside emph" $
+               para ("x" <> emph (emph "y") <> "z") =?>
+                 "x__y__z"
+          , testAsciidoctor "strong inside strong inside emph" $
+               para ("x" <> emph (strong (strong "y")) <> "z") =?>
+                 "x**_y_**z"
+          , testAsciidoctor "three levels of strong and emph" $
+               para ("x" <> emph (strong (strong (strong "y"))) <> "z") =?>
+                 "x**_y_**z"
+          , testAsciidoctor "strong inside strong between spaces" $
+               para ("x" <> space <> strong ("a" <> strong "y") <> space <> "z") =?>
+                 "x *ay* z"
           ]
         , testGroup "blocks"
           [ testAsciidoc "code block without line numbers" $
