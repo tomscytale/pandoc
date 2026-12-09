@@ -70,6 +70,10 @@ data WriterState = WriterState { defListMarker       :: Text
                                -- inline being rendered (Nothing at a
                                -- block boundary), used to choose between
                                -- constrained and unconstrained marks
+                               , enclosingHash       :: Maybe Text
+                               -- ^ the mark (@#@ or @##@) of the
+                               -- innermost enclosing inline written
+                               -- with @#@, if any
                                , autoIds             :: Set.Set Text
                                , legacy              :: Bool
                                , inList              :: Bool
@@ -85,6 +89,7 @@ defaultWriterState = WriterState { defListMarker      = "::"
                                  , orderedListLevel   = 0
                                  , bulletListLevel    = 0
                                  , surroundings       = (Nothing, Nothing)
+                                 , enclosingHash      = Nothing
                                  , autoIds            = Set.empty
                                  , legacy             = False
                                  , inList             = False
@@ -596,8 +601,9 @@ inlineListToAsciiDoc opts lst = do
   outer@(outerBefore, outerAfter) <- gets surroundings
   isLegacy <- gets legacy
   parentTableLevel <- gets tableNestingLevel
+  inHash <- gets enclosingHash
   let context = if parentTableLevel > 0 then InTable else Normal
-      edges = map (inlineEdges context isLegacy) lst
+      edges = map (inlineEdges context isLegacy inHash) lst
       befores = outerBefore : map (Just . snd) edges
       afters = drop 1 (map (Just . fst) edges) ++ [outerAfter]
       renderInline il before after = do
@@ -634,6 +640,59 @@ chooseMark mark = do
       canClose = maybe True (not . isWordChar) after
   return $ if canOpen && canClose then mark else mark <> mark
 
+-- | Choose the marks for an inline written with @#@ (highlight, span,
+-- strikeout, underline, small caps). The first argument says whether
+-- the inline has a role or other attributes in brackets before the
+-- mark. Returns the text to write before the inline, the mark, and the
+-- text to write after the closing mark.
+--
+-- Asciidoctor replaces @##…##@ before @#…#@, and a mark of either form
+-- inside one of the same form closes the outer inline early. So inside
+-- a constrained @#@ we use @##@, and inside an unconstrained @##@ we use
+-- @#@. A constrained mark that would touch the outer mark or a word
+-- character is separated from it by an empty passthrough, which
+-- Asciidoctor treats as a non-word character. A plain @##@ highlight
+-- at the start of a constrained @#@ is separated from it by @{empty}@.
+hashMarks :: PandocMonad m => Bool -> ADW m (Text, Text, Text)
+hashMarks hasRole = do
+  enclosing <- gets enclosingHash
+  (before, after) <- gets surroundings
+  case enclosing of
+    Nothing -> do
+      marker <- chooseMark "#"
+      return ("", marker, "")
+    Just "#" ->
+      return (if not hasRole && before == Just '#' then "{empty}" else "",
+              "##", "")
+    Just _ -> do
+      let passBefore = case before of
+            Just c -> (c == '#' && not hasRole) || isWordChar c ||
+                      c `elem` [';',':','}']
+            Nothing -> False
+          passAfter = case after of
+            Just c -> c == '#' || isWordChar c
+            Nothing -> False
+      return (if passBefore then "pass:[]" else "", "#",
+              if passAfter then "pass:[]" else "")
+
+-- | Render the contents of an inline written with the given @#@ mark.
+withinHash :: PandocMonad m => Text -> ADW m a -> ADW m a
+withinHash mark p = do
+  old <- gets enclosingHash
+  modify $ \st -> st{ enclosingHash = Just mark }
+  result <- withinMarks '#' '#' p
+  modify $ \st -> st{ enclosingHash = old }
+  return result
+
+-- | Write an inline with a @#@ mark and the given role (empty for none).
+hashInline :: PandocMonad m
+           => WriterOptions -> Text -> [Inline] -> ADW m (Doc Text)
+hashInline opts role lst = do
+  (pre, marker, post) <- hashMarks (not (T.null role))
+  contents <- withinHash marker $ inlineListToAsciiDoc opts lst
+  return $ delimited (literal (pre <> role <> marker))
+                     (literal (marker <> post)) contents
+
 -- | A character in Asciidoctor's (Ruby's) @\p{Word}@ class.
 isWordChar :: Char -> Bool
 isWordChar c = isLetter c || isMark c ||
@@ -644,10 +703,13 @@ isWordChar c = isLetter c || isMark c ||
 
 -- | The first and last characters of an inline as Asciidoctor will see
 -- them when it matches marks. Where we can't tell, use a word character,
--- which leads to the always-safe unconstrained form.
-inlineEdges :: EscContext -> Bool -> Inline -> (Char, Char)
-inlineEdges context isLegacy il =
+-- which leads to the always-safe unconstrained form. Inside an
+-- unconstrained @##@, an inline written with @#@ may get an empty
+-- passthrough on either side, so its edges are unknown.
+inlineEdges :: EscContext -> Bool -> Maybe Text -> Inline -> (Char, Char)
+inlineEdges context isLegacy inHash il =
   case il of
+    _ | isHashInline il && inHash == Just "##" -> (word, word)
     Str t -> textEdges (escapeText context t)
     Space -> (' ', ' ')
     SoftBreak -> (' ', ' ')
@@ -680,8 +742,8 @@ inlineEdges context isLegacy il =
  where
   word = 'a'
   listEdges ils = case (ils, reverse ils) of
-                    (x:_, y:_) -> (fst (inlineEdges context isLegacy x),
-                                   snd (inlineEdges context isLegacy y))
+                    (x:_, y:_) -> (fst (inlineEdges context isLegacy inHash x),
+                                   snd (inlineEdges context isLegacy inHash y))
                     _ -> (word, word)
   -- Asciidoctor replaces &, < and > with entities, ending in ;,
   -- before it looks for marks.
@@ -689,6 +751,16 @@ inlineEdges context isLegacy il =
                   (Just (c, _), Just (_, d)) ->
                     (c, if d `elem` ['&','<','>'] then ';' else d)
                   _ -> (word, word)
+
+-- | Whether an inline is written with a @#@ mark.
+isHashInline :: Inline -> Bool
+isHashInline il =
+  case il of
+    Underline _ -> True
+    Strikeout _ -> True
+    SmallCaps _ -> True
+    Span (ident, classes, _) _ -> not (null classes && T.null ident)
+    _ -> False
 
 isAutolink :: [Inline] -> Text -> Bool
 isAutolink txt src =
@@ -736,18 +808,12 @@ inlineToAsciiDoc opts (Emph lst) = do
   marker <- chooseMark "_"
   contents <- withinMarks '_' '_' $ inlineListToAsciiDoc opts (unnest isEmph lst)
   return $ delimited (literal marker) (literal marker) contents
-inlineToAsciiDoc opts (Underline lst) = do
-  marker <- chooseMark "#"
-  contents <- withinMarks '#' '#' $ inlineListToAsciiDoc opts lst
-  return $ delimited (literal ("[.underline]" <> marker)) (literal marker) contents
+inlineToAsciiDoc opts (Underline lst) = hashInline opts "[.underline]" lst
 inlineToAsciiDoc opts (Strong lst) = do
   marker <- chooseMark "*"
   contents <- withinMarks '*' '*' $ inlineListToAsciiDoc opts (unnest isStrong lst)
   return $ delimited (literal marker) (literal marker) contents
-inlineToAsciiDoc opts (Strikeout lst) = do
-  marker <- chooseMark "#"
-  contents <- withinMarks '#' '#' $ inlineListToAsciiDoc opts lst
-  return $ delimited (literal ("[line-through]" <> marker)) (literal marker) contents
+inlineToAsciiDoc opts (Strikeout lst) = hashInline opts "[line-through]" lst
 inlineToAsciiDoc opts (Superscript lst) = do
   contents <- withinMarks '^' '^' $ inlineListToAsciiDoc opts
                 (nonBreakingSpaces lst)
@@ -756,10 +822,7 @@ inlineToAsciiDoc opts (Subscript lst) = do
   contents <- withinMarks '~' '~' $ inlineListToAsciiDoc opts
                 (nonBreakingSpaces lst)
   return $ delimited "~" "~" contents
-inlineToAsciiDoc opts (SmallCaps lst) = do
-  marker <- chooseMark "#"
-  contents <- withinMarks '#' '#' $ inlineListToAsciiDoc opts lst
-  return $ delimited (literal ("[smallcaps]" <> marker)) (literal marker) contents
+inlineToAsciiDoc opts (SmallCaps lst) = hashInline opts "[smallcaps]" lst
 inlineToAsciiDoc opts (Quoted qt lst) = do
   isLegacy <- gets legacy
   contents <- withinMarks '`' (if isLegacy then '\'' else '`') $
@@ -857,17 +920,13 @@ inlineToAsciiDoc opts (Note [Plain inlines]) = do
   return $ text "footnote:[" <> contents <> "]"
 -- asciidoc can't handle blank lines in notes
 inlineToAsciiDoc _ (Note _) = return "[multiblock footnote omitted]"
-inlineToAsciiDoc opts (Span (ident,classes,_) ils) = do
-  marker <- literal <$> chooseMark "#"
-  if null classes && T.null ident
-     then inlineListToAsciiDoc opts ils
-     else do
-       contents <- withinMarks '#' '#' $ inlineListToAsciiDoc opts ils
-       let modifier = brackets $ literal $ T.unwords $
-            [ "#" <> ident | not (T.null ident)] ++ map ("." <>) classes
-       return $ (if classes == ["mark"] && T.null ident
-                   then empty
-                   else modifier) <> marker <> contents <> marker
+inlineToAsciiDoc opts (Span (ident,classes,_) ils)
+  | null classes && T.null ident = inlineListToAsciiDoc opts ils
+  | classes == ["mark"] && T.null ident = hashInline opts "" ils
+  | otherwise = hashInline opts role ils
+ where
+  role = "[" <> T.unwords (["#" <> ident | not (T.null ident)] ++
+                           map ("." <>) classes) <> "]"
 
 -- | Provides the arguments for both `image:` and `image::`
 -- e.g.: sunset.jpg[Sunset,300,200]

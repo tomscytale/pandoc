@@ -156,6 +156,36 @@ tests = [ testGroup "emphasis"
                para ("x" <> space <> strong ("a" <> strong "y") <> space <> "z") =?>
                  "x *ay* z"
           ]
+        , testGroup "nested # marks"
+          [ testAsciidoctor "highlight inside strikeout, letters around" $
+               para ("x" <> strikeout (spanWith ("",["mark"],[]) "a") <> "y") =?>
+                 "x[line-through]##pass:[]#a#pass:[]##y"
+          , testAsciidoctor "highlight inside strikeout, spaces around" $
+               para ("x" <> space <> strikeout (spanWith ("",["mark"],[]) "a")
+                     <> space <> "y") =?>
+                 "x [line-through]#{empty}##a### y"
+          , testAsciidoctor "underline inside strikeout, spaces around" $
+               para ("x" <> space <> strikeout (underline "a") <> space <> "y") =?>
+                 "x [line-through]#[.underline]##a### y"
+          , testAsciidoctor "underline inside strikeout, letters around" $
+               para ("x" <> strikeout ("b" <> underline "a" <> "c") <> "y") =?>
+                 "x[line-through]##bpass:[][.underline]#a#pass:[]c##y"
+          , testAsciidoctor "underline between spaces inside strikeout" $
+               para ("x" <> space <> strikeout ("b" <> space <> underline "a"
+                     <> space <> "c") <> space <> "y") =?>
+                 "x [line-through]#b [.underline]##a## c# y"
+          , testAsciidoctor "span at end of highlight" $
+               para ("x" <> spanWith ("",["mark"],[])
+                       ("b" <> space <> spanWith ("",["c"],[]) "a") <> "y") =?>
+                 "x##b [.c]#a#pass:[]##y"
+          , testAsciidoctor "emph next to inner mark" $
+               para ("x" <> strikeout (emph "e" <> spanWith ("",["mark"],[]) "a")
+                     <> "y") =?>
+                 "x[line-through]##__e__pass:[]#a#pass:[]##y"
+          , testAsciidoctor "underline with line break inside strikeout" $
+               para ("x" <> strikeout (underline ("a" <> linebreak)) <> "y") =?>
+                 "x[line-through]##[.underline]#a#pass:[]## +\ny"
+          ]
         , testGroup "blocks"
           [ testAsciidoc "code block without line numbers" $
                codeBlockWith ("", [ "haskell" ], []) "foo" =?> unlines
